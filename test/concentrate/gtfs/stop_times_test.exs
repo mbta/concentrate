@@ -43,8 +43,16 @@ defmodule Concentrate.GTFS.StopTimesTest do
         ]
       ])
 
+    initial_table = GenStage.call(StopTimes, :table_ref)
     GenStage.sync_subscribe(StopTimes, to: fake_gtfs_producer, cancel: :temporary)
+    wait_for_new_table(initial_table)
     :ok
+  end
+
+  defp wait_for_new_table(old_table) do
+    if GenStage.call(StopTimes, :table_ref) == old_table do
+      wait_for_new_table(old_table)
+    end
   end
 
   describe "arrival_departure/3" do
