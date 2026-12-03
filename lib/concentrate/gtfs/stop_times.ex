@@ -129,11 +129,11 @@ defmodule Concentrate.GTFS.StopTimes do
     new_table = events |> List.flatten() |> Map.new() |> handle_files()
 
     state =
-      if not is_nil(new_table) do
+      if is_nil(new_table) do
+        old_table
+      else
         :ets.delete(old_table)
         new_table
-      else
-        old_table
       end
 
     {:noreply, [], state, :hibernate}
