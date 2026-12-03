@@ -95,8 +95,8 @@ defmodule Concentrate.GTFS.StopTimes do
     end
   end
 
-  @spec with_table_ref((:ets.table() -> result)) :: result when result: term()
-  defp with_table_ref(query) do
+  @spec with_table_ref((:ets.table() -> result), integer()) :: result when result: term()
+  defp with_table_ref(query, max_retries \\ 3) do
     table_ref = GenStage.call(__MODULE__, :table_ref)
     query.(table_ref)
   rescue
@@ -104,7 +104,12 @@ defmodule Concentrate.GTFS.StopTimes do
     # would only occur if the table was deleted between the `table_ref` call
     # and the `lookup_element call. This only happens when new GTFS data is
     # released, so we just retry.
-    ArgumentError -> with_table_ref(query)
+    e in ArgumentError ->
+      if max_retries > 1 do
+        with_table_ref(query, max_retries - 1)
+      else
+        reraise e, __STACKTRACE__
+      end
   end
 
   defp select_stops_for_trip(trip_id) do
