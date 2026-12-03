@@ -95,20 +95,25 @@ defmodule Concentrate.GTFS.StopTimes do
     end
   end
 
-  defp select_stops_for_trip(trip_id) do
-    :ets.match(Concentrate.GTFS.StopTimes, {trip_id, :"$1"})
-  end
-
-  @spec lookup(object_key) :: object_value | nil
-  defp lookup(key) do
+  @spec with_table_ref((:ets.table() -> result)) :: result when result: term()
+  defp with_table_ref(query) do
     table_ref = GenStage.call(__MODULE__, :table_ref)
-    :ets.lookup_element(table_ref, key, 2, nil)
+    query.(table_ref)
   rescue
     # Only raised when the table returned by `table_ref` does not exist, which
     # would only occur if the table was deleted between the `table_ref` call
     # and the `lookup_element call. This only happens when new GTFS data is
     # released, so we just retry.
-    ArgumentError -> lookup(key)
+    ArgumentError -> with_table_ref(query)
+  end
+
+  defp select_stops_for_trip(trip_id) do
+    with_table_ref(fn table_ref -> :ets.match(table_ref, {trip_id, :"$1"}) end)
+  end
+
+  @spec lookup(object_key) :: object_value | nil
+  defp lookup(key) do
+    with_table_ref(fn table_ref -> :ets.lookup_element(table_ref, key, 2, nil) end)
   end
 
   # Note: we assume, as GTFS does, that 12:00:00 always occurs exactly once per day regardless of

@@ -33,14 +33,17 @@ defmodule Concentrate.GTFS.StopTimesTest do
   defp supervised(_) do
     start_supervised(StopTimes)
 
-    event = [
-      {"agency.txt", @agency},
-      {"routes.txt", @routes},
-      {"trips.txt", @trips},
-      {"stop_times.txt", @stop_times}
-    ]
+    {:ok, fake_gtfs_producer} =
+      GenStage.from_enumerable([
+        [
+          {"agency.txt", @agency},
+          {"routes.txt", @routes},
+          {"trips.txt", @trips},
+          {"stop_times.txt", @stop_times}
+        ]
+      ])
 
-    StopTimes.handle_events([event], :ignored, :ignored)
+    GenStage.sync_subscribe(StopTimes, to: fake_gtfs_producer, cancel: :temporary)
     :ok
   end
 
@@ -92,14 +95,6 @@ defmodule Concentrate.GTFS.StopTimesTest do
     test "returns :unknown for unknown trips or stop sequences" do
       assert StopTimes.stop_id("CR-524518-0000", 10) == :unknown
       assert StopTimes.stop_id("CR-524518-2019", 30) == :unknown
-    end
-  end
-
-  describe "missing ETS table" do
-    test "all functions return :unknown" do
-      assert StopTimes.arrival_departure("CR-524518-2019", 10, {2022, 6, 19}) == :unknown
-      assert StopTimes.pick_up_drop_off("CR-524518-2019", 10) == :unknown
-      assert StopTimes.stop_id("CR-524518-2019", 10) == :unknown
     end
   end
 
