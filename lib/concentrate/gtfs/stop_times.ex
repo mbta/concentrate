@@ -101,9 +101,14 @@ defmodule Concentrate.GTFS.StopTimes do
 
   @spec lookup(object_key) :: object_value | nil
   defp lookup(key) do
-    :ets.lookup_element(@table, key, 2)
+    table_ref = GenStage.call(__MODULE__, :table_ref)
+    :ets.lookup_element(table_ref, key, 2, nil)
   rescue
-    ArgumentError -> nil
+    # Only raised when the table returned by `table_ref` does not exist, which
+    # would only occur if the table was deleted between the `table_ref` call
+    # and the `lookup_element call. This only happens when new GTFS data is
+    # released, so we just retry.
+    ArgumentError -> lookup(key)
   end
 
   # Note: we assume, as GTFS does, that 12:00:00 always occurs exactly once per day regardless of
@@ -115,14 +120,28 @@ defmodule Concentrate.GTFS.StopTimes do
 
   @impl GenStage
   def init(opts) do
-    @table = :ets.new(@table, [:named_table, :public, :set])
-    {:consumer, [], opts}
+    table_ref = :ets.new(@table, [:public, :set])
+    {:consumer, table_ref, opts}
   end
 
   @impl GenStage
-  def handle_events(events, _from, state) do
-    events |> List.flatten() |> Map.new() |> handle_files()
+  def handle_events(events, _from, old_table) do
+    new_table = events |> List.flatten() |> Map.new() |> handle_files()
+
+    state =
+      if not is_nil(new_table) do
+        :ets.delete(old_table)
+        new_table
+      else
+        old_table
+      end
+
     {:noreply, [], state, :hibernate}
+  end
+
+  @impl GenStage
+  def handle_call(:table_ref, _from, table_ref) do
+    {:reply, table_ref, [], table_ref}
   end
 
   defp handle_files(%{
@@ -134,12 +153,14 @@ defmodule Concentrate.GTFS.StopTimes do
     trip_time_zones = trip_time_zones(agencies, routes, trips)
     inserts = stop_times_inserts(stop_times, trip_time_zones)
 
-    true = :ets.delete_all_objects(@table)
-    :ets.insert(@table, inserts)
+    table_ref = :ets.new(@table, [:public, :set])
+    :ets.insert(table_ref, inserts)
 
     if inserts != [] do
       Logger.info(fn -> "#{__MODULE__}: updated with #{length(inserts)} records" end)
     end
+
+    table_ref
   end
 
   defp handle_files(_), do: nil
