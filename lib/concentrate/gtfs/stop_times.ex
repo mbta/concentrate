@@ -102,8 +102,10 @@ defmodule Concentrate.GTFS.StopTimes do
   rescue
     # Only raised when the table returned by `table_ref` does not exist, which
     # would only occur if the table was deleted between the `table_ref` call
-    # and the `lookup_element call. This only happens when new GTFS data is
-    # released, so we just retry.
+    # and the `query` call.
+    # This only happens when new GTFS data is released, so we just retry.
+    # To avoid the (highly unlikely) possibility of looping forever, decrement
+    # the max_retries variable
     e in ArgumentError ->
       if max_retries > 1 do
         with_table_ref(query, max_retries - 1)
