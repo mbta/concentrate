@@ -95,15 +95,30 @@ defmodule Concentrate.GTFS.StopTimes do
     end
   end
 
+  @spec with_table_ref((:ets.table() -> result), integer()) :: result when result: term()
+  defp with_table_ref(query, max_retries \\ 3) do
+    table_ref = GenStage.call(__MODULE__, :table_ref)
+    query.(table_ref)
+  rescue
+    # Only raised when the table returned by `table_ref` does not exist, which
+    # would only occur if the table was deleted between the `table_ref` call
+    # and the `query` call.
+    # This only happens when new GTFS data is released, so we just retry.
+    e in ArgumentError ->
+      if max_retries > 1 do
+        with_table_ref(query, max_retries - 1)
+      else
+        reraise e, __STACKTRACE__
+      end
+  end
+
   defp select_stops_for_trip(trip_id) do
-    :ets.match(Concentrate.GTFS.StopTimes, {trip_id, :"$1"})
+    with_table_ref(fn table_ref -> :ets.match(table_ref, {trip_id, :"$1"}) end)
   end
 
   @spec lookup(object_key) :: object_value | nil
   defp lookup(key) do
-    :ets.lookup_element(@table, key, 2)
-  rescue
-    ArgumentError -> nil
+    with_table_ref(fn table_ref -> :ets.lookup_element(table_ref, key, 2, nil) end)
   end
 
   # Note: we assume, as GTFS does, that 12:00:00 always occurs exactly once per day regardless of
@@ -115,14 +130,28 @@ defmodule Concentrate.GTFS.StopTimes do
 
   @impl GenStage
   def init(opts) do
-    @table = :ets.new(@table, [:named_table, :public, :set])
-    {:consumer, [], opts}
+    table_ref = :ets.new(@table, [:public, :set])
+    {:consumer, table_ref, opts}
   end
 
   @impl GenStage
-  def handle_events(events, _from, state) do
-    events |> List.flatten() |> Map.new() |> handle_files()
+  def handle_events(events, _from, old_table) do
+    new_table = events |> List.flatten() |> Map.new() |> handle_files()
+
+    state =
+      if is_nil(new_table) do
+        old_table
+      else
+        :ets.delete(old_table)
+        new_table
+      end
+
     {:noreply, [], state, :hibernate}
+  end
+
+  @impl GenStage
+  def handle_call(:table_ref, _from, table_ref) do
+    {:reply, table_ref, [], table_ref}
   end
 
   defp handle_files(%{
@@ -134,12 +163,14 @@ defmodule Concentrate.GTFS.StopTimes do
     trip_time_zones = trip_time_zones(agencies, routes, trips)
     inserts = stop_times_inserts(stop_times, trip_time_zones)
 
-    true = :ets.delete_all_objects(@table)
-    :ets.insert(@table, inserts)
+    table_ref = :ets.new(@table, [:public, :set])
+    :ets.insert(table_ref, inserts)
 
     if inserts != [] do
       Logger.info(fn -> "#{__MODULE__}: updated with #{length(inserts)} records" end)
     end
+
+    table_ref
   end
 
   defp handle_files(_), do: nil
