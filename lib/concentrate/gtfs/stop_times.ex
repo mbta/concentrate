@@ -98,7 +98,6 @@ defmodule Concentrate.GTFS.StopTimes do
   @spec with_table_ref((:ets.table() -> result), integer()) :: result when result: term()
   defp with_table_ref(query, max_retries \\ 3) do
     table_ref = :persistent_term.get(@table, nil)
-    Logger.info("got table_ref #{inspect(table_ref)}")
 
     if is_nil(table_ref) do
       # the peristent term is not initialized yet, this means that the GenStage
@@ -168,20 +167,14 @@ defmodule Concentrate.GTFS.StopTimes do
     {:noreply, [], state, :hibernate}
   end
 
+  defp update_waiters(waiters, nil), do: waiters
+
   defp update_waiters(waiters, table_ref) do
-    if is_nil(table_ref) do
-      waiters
-    else
-      Logger.info(
-        "updating #{length(waiters)} waiters with new table reference #{inspect(table_ref)}"
-      )
-
-      for waiter <- waiters do
-        send(waiter, {:gtfs_stop_times_ready, table_ref})
-      end
-
-      []
+    for waiter <- waiters do
+      send(waiter, {:gtfs_stop_times_ready, table_ref})
     end
+
+    []
   end
 
   defp handle_files(%{
