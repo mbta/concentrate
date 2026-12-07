@@ -98,13 +98,16 @@ defmodule Concentrate.GTFS.StopTimes do
   @spec with_table_ref((:ets.table() -> result), integer()) :: result when result: term()
   defp with_table_ref(query, max_retries \\ 3) do
     table_ref = :persistent_term.get(@table, nil)
+    Logger.info("got table_ref #{inspect(table_ref)}")
 
     if is_nil(table_ref) do
       # the peristent term is not initialized yet, this means that the GenStage
       # is still loading the initial GTFS data.
-      # TODO: use a message to check when data is loaded?
-      Process.sleep(1000)
-      raise(ArgumentError)
+      GenStage.cast(__MODULE__, {:waiting_for_data, self()})
+
+      receive do
+        {:gtfs_stop_times_ready, table_ref} -> query.(table_ref)
+      end
     else
       query.(table_ref)
     end
@@ -152,7 +155,33 @@ defmodule Concentrate.GTFS.StopTimes do
       if not is_nil(old_table), do: :ets.delete(old_table)
     end
 
+    state = update_waiters(state, new_table)
+
     {:noreply, [], state, :hibernate}
+  end
+
+  @impl GenStage
+  def handle_cast({:waiting_for_data, waiter}, waiters) do
+    table_ref = :persistent_term.get(@table, nil)
+
+    state = update_waiters([waiter | waiters], table_ref)
+    {:noreply, [], state, :hibernate}
+  end
+
+  defp update_waiters(waiters, table_ref) do
+    if is_nil(table_ref) do
+      waiters
+    else
+      Logger.info(
+        "updating #{length(waiters)} waiters with new table reference #{inspect(table_ref)}"
+      )
+
+      for waiter <- waiters do
+        send(waiter, {:gtfs_stop_times_ready, table_ref})
+      end
+
+      []
+    end
   end
 
   defp handle_files(%{
