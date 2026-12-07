@@ -97,13 +97,22 @@ defmodule Concentrate.GTFS.StopTimes do
 
   @spec with_table_ref((:ets.table() -> result), integer()) :: result when result: term()
   defp with_table_ref(query, max_retries \\ 3) do
-    table_ref = GenStage.call(__MODULE__, :table_ref)
-    query.(table_ref)
+    table_ref = :persistent_term.get(@table, nil)
+
+    if is_nil(table_ref) do
+      # the peristent term is not initialized yet, this means that the GenStage
+      # is still loading the initial GTFS data.
+      # TODO: use a message to check when data is loaded?
+      Process.sleep(1000)
+      raise(ArgumentError)
+    else
+      query.(table_ref)
+    end
   rescue
-    # Only raised when the table returned by `table_ref` does not exist, which
-    # would only occur if the table was deleted between the `table_ref` call
-    # and the `query` call.
-    # This only happens when new GTFS data is released, so we just retry.
+    # This is raised when the table reference is not valid; this occurs if the
+    # table has been deleted, which happens when new GTFS data is loaded. When
+    # this happens, the new data should already be loaded, with the persistent
+    # term pointing to the new table, so we can just retry.
     e in ArgumentError ->
       if max_retries > 1 do
         with_table_ref(query, max_retries - 1)
@@ -130,28 +139,20 @@ defmodule Concentrate.GTFS.StopTimes do
 
   @impl GenStage
   def init(opts) do
-    table_ref = :ets.new(@table, [:public, :set])
-    {:consumer, table_ref, opts}
+    {:consumer, [], opts}
   end
 
   @impl GenStage
-  def handle_events(events, _from, old_table) do
+  def handle_events(events, _from, state) do
     new_table = events |> List.flatten() |> Map.new() |> handle_files()
 
-    state =
-      if is_nil(new_table) do
-        old_table
-      else
-        :ets.delete(old_table)
-        new_table
-      end
+    if not is_nil(new_table) do
+      old_table = :persistent_term.get(@table, nil)
+      :persistent_term.put(@table, new_table)
+      if not is_nil(old_table), do: :ets.delete(old_table)
+    end
 
     {:noreply, [], state, :hibernate}
-  end
-
-  @impl GenStage
-  def handle_call(:table_ref, _from, table_ref) do
-    {:reply, table_ref, [], table_ref}
   end
 
   defp handle_files(%{
