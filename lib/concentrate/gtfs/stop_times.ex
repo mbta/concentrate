@@ -95,15 +95,41 @@ defmodule Concentrate.GTFS.StopTimes do
     end
   end
 
+  @spec with_table_ref((:ets.table() -> result), integer()) :: result when result: term()
+  defp with_table_ref(query, max_retries \\ 3) do
+    table_ref = :persistent_term.get(@table, nil)
+
+    if is_nil(table_ref) do
+      # The peristent term is not initialized yet; this means that the GenStage
+      # is still loading the initial GTFS data.
+      GenStage.cast(__MODULE__, {:waiting_for_data, self()})
+
+      receive do
+        {:gtfs_stop_times_ready, table_ref} -> query.(table_ref)
+      end
+    else
+      query.(table_ref)
+    end
+  rescue
+    # This is raised when the table reference is not valid; this occurs if the
+    # table has been deleted, which happens when new GTFS data is loaded. When
+    # this happens, the new data should already be loaded, with the persistent
+    # term pointing to the new table, so we can just retry.
+    e in ArgumentError ->
+      if max_retries > 1 do
+        with_table_ref(query, max_retries - 1)
+      else
+        reraise e, __STACKTRACE__
+      end
+  end
+
   defp select_stops_for_trip(trip_id) do
-    :ets.match(Concentrate.GTFS.StopTimes, {trip_id, :"$1"})
+    with_table_ref(fn table_ref -> :ets.match(table_ref, {trip_id, :"$1"}) end)
   end
 
   @spec lookup(object_key) :: object_value | nil
   defp lookup(key) do
-    :ets.lookup_element(@table, key, 2)
-  rescue
-    ArgumentError -> nil
+    with_table_ref(fn table_ref -> :ets.lookup_element(table_ref, key, 2, nil) end)
   end
 
   # Note: we assume, as GTFS does, that 12:00:00 always occurs exactly once per day regardless of
@@ -115,14 +141,40 @@ defmodule Concentrate.GTFS.StopTimes do
 
   @impl GenStage
   def init(opts) do
-    @table = :ets.new(@table, [:named_table, :public, :set])
     {:consumer, [], opts}
   end
 
   @impl GenStage
   def handle_events(events, _from, state) do
-    events |> List.flatten() |> Map.new() |> handle_files()
+    new_table = events |> List.flatten() |> Map.new() |> handle_files()
+
+    if not is_nil(new_table) do
+      old_table = :persistent_term.get(@table, nil)
+      :persistent_term.put(@table, new_table)
+      if not is_nil(old_table), do: :ets.delete(old_table)
+    end
+
+    state = update_waiters(state, new_table)
+
     {:noreply, [], state, :hibernate}
+  end
+
+  @impl GenStage
+  def handle_cast({:waiting_for_data, waiter}, waiters) do
+    table_ref = :persistent_term.get(@table, nil)
+
+    state = update_waiters([waiter | waiters], table_ref)
+    {:noreply, [], state, :hibernate}
+  end
+
+  defp update_waiters(waiters, nil), do: waiters
+
+  defp update_waiters(waiters, table_ref) do
+    for waiter <- waiters do
+      send(waiter, {:gtfs_stop_times_ready, table_ref})
+    end
+
+    []
   end
 
   defp handle_files(%{
@@ -134,12 +186,14 @@ defmodule Concentrate.GTFS.StopTimes do
     trip_time_zones = trip_time_zones(agencies, routes, trips)
     inserts = stop_times_inserts(stop_times, trip_time_zones)
 
-    true = :ets.delete_all_objects(@table)
-    :ets.insert(@table, inserts)
+    table_ref = :ets.new(@table, [:public, :set])
+    :ets.insert(table_ref, inserts)
 
     if inserts != [] do
       Logger.info(fn -> "#{__MODULE__}: updated with #{length(inserts)} records" end)
     end
+
+    table_ref
   end
 
   defp handle_files(_), do: nil
