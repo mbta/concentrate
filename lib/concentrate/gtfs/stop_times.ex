@@ -100,7 +100,7 @@ defmodule Concentrate.GTFS.StopTimes do
     table_ref = :persistent_term.get(@table, nil)
 
     if is_nil(table_ref) do
-      # the peristent term is not initialized yet, this means that the GenStage
+      # The peristent term is not initialized yet; this means that the GenStage
       # is still loading the initial GTFS data.
       GenStage.cast(__MODULE__, {:waiting_for_data, self()})
 
