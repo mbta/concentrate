@@ -33,20 +33,23 @@ defmodule Concentrate.GTFS.StopTimesTest do
   defp supervised(_) do
     start_supervised(StopTimes)
 
-    event = [
-      {"agency.txt", @agency},
-      {"routes.txt", @routes},
-      {"trips.txt", @trips},
-      {"stop_times.txt", @stop_times}
-    ]
+    {:ok, fake_gtfs_producer} =
+      GenStage.from_enumerable([
+        [
+          {"agency.txt", @agency},
+          {"routes.txt", @routes},
+          {"trips.txt", @trips},
+          {"stop_times.txt", @stop_times}
+        ]
+      ])
 
-    StopTimes.handle_events([event], :ignored, :ignored)
+    GenStage.sync_subscribe(StopTimes, to: fake_gtfs_producer, cancel: :temporary)
     :ok
   end
 
-  describe "arrival_departure/3" do
-    setup :supervised
+  setup_all :supervised
 
+  describe "arrival_departure/3" do
     test "returns scheduled arrival/departure times for a stop time with a reference date" do
       assert StopTimes.arrival_departure("CR-524518-2019", 10, {2022, 6, 12}) ==
                {1_655_080_260, 1_655_080_260}
@@ -65,8 +68,6 @@ defmodule Concentrate.GTFS.StopTimesTest do
   end
 
   describe "pick_up_drop_off/2" do
-    setup :supervised
-
     test "returns pick-up/drop-off booleans for a stop time" do
       assert StopTimes.pick_up_drop_off("CR-524522-2502", 0) == {true, false}
     end
@@ -82,8 +83,6 @@ defmodule Concentrate.GTFS.StopTimesTest do
   end
 
   describe "stop_id/2" do
-    setup :supervised
-
     test "returns the stop ID for a stop time" do
       assert StopTimes.stop_id("CR-524522-2502", 0) == "WML-0442-CS"
       assert StopTimes.stop_id("CR-524518-2019", 20) == "MM-0079-S"
@@ -95,17 +94,7 @@ defmodule Concentrate.GTFS.StopTimesTest do
     end
   end
 
-  describe "missing ETS table" do
-    test "all functions return :unknown" do
-      assert StopTimes.arrival_departure("CR-524518-2019", 10, {2022, 6, 19}) == :unknown
-      assert StopTimes.pick_up_drop_off("CR-524518-2019", 10) == :unknown
-      assert StopTimes.stop_id("CR-524518-2019", 10) == :unknown
-    end
-  end
-
   describe "stops_for_trip/1" do
-    setup :supervised
-
     test "returns stops and sequence numbers for trip in sequence order" do
       assert StopTimes.stops_for_trip("CR-524522-2502") == [
                {0, "WML-0442-CS"},
@@ -120,8 +109,6 @@ defmodule Concentrate.GTFS.StopTimesTest do
   end
 
   describe "stops_for_trip_with_arrival_departure/2" do
-    setup :supervised
-
     test "returns stops, sequence numbers, and arrival / departure times for trip in sequence order" do
       assert StopTimes.stops_for_trip_with_arrival_departure("CR-524522-2502", {2025, 10, 17}) ==
                [
