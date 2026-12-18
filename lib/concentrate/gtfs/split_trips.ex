@@ -3,6 +3,7 @@ defmodule Concentrate.GTFS.SplitTrips do
   Server which maintains a list of multi-route trips which have been split into multiple GTFS trips.
   """
   use GenStage
+  alias Concentrate.GTFS.Helpers
   require Logger
   import :binary, only: [copy: 1]
   @table __MODULE__
@@ -26,7 +27,7 @@ defmodule Concentrate.GTFS.SplitTrips do
     inserts =
       for event <- events,
           {"trips.txt", trip_body} <- event,
-          {:ok, row} <- String.split(trip_body, "\n") |> CSV.decode(headers: true),
+          {:ok, row} <- Helpers.io_stream(trip_body) |> CSV.decode(headers: true),
           [multi_trip_id, _suffix] <- [String.split(row["trip_id"], "_", parts: 2)] do
         {copy(multi_trip_id), copy(row["trip_id"])}
       end
