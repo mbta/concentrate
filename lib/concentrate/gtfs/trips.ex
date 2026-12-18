@@ -3,6 +3,7 @@ defmodule Concentrate.GTFS.Trips do
   Server which maintains a list of trip -> {route_id, direction_id} mappings.
   """
   use GenStage
+  alias Concentrate.GTFS.Helpers
   require Logger
   import :binary, only: [copy: 1]
   @table __MODULE__
@@ -32,7 +33,7 @@ defmodule Concentrate.GTFS.Trips do
     inserts =
       for event <- events,
           {"trips.txt", trip_body} <- event,
-          lines = String.split(trip_body, "\n"),
+          lines = Helpers.io_stream(trip_body),
           {:ok, row} <- CSV.decode(lines, headers: true) do
         {copy(row["trip_id"]), copy(row["route_id"]), String.to_integer(row["direction_id"])}
       end
