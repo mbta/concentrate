@@ -220,7 +220,7 @@ defmodule Concentrate.GTFS.StopTimes do
     inserts_by_trip_id_stop_sequence =
       stop_times
       |> Helpers.io_stream()
-      |> CSV.decode(headers: true, num_workers: System.schedulers())
+      |> CSV.decode(headers: true)
       |> Enum.flat_map(fn
         {:ok, %{"trip_id" => trip_id} = row} -> build_inserts(row, trip_time_zones[trip_id])
         {:error, _} -> []
