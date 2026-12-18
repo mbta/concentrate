@@ -3,6 +3,7 @@ defmodule Concentrate.GTFS.Stops do
   Server which maintains a list of stop id -> parent station ID.
   """
   use GenStage
+  alias Concentrate.GTFS.Helpers
   require Logger
   import :binary, only: [copy: 1]
   @table __MODULE__
@@ -33,7 +34,7 @@ defmodule Concentrate.GTFS.Stops do
     inserts =
       for event <- events,
           {"stops.txt", trip_body} <- event,
-          lines = String.split(trip_body, "\n"),
+          lines = Helpers.io_stream(trip_body),
           {:ok, row} <- CSV.decode(lines, headers: true),
           parent_station_id = row["parent_station"],
           parent_station_id != "" do

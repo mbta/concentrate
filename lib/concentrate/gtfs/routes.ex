@@ -3,6 +3,7 @@ defmodule Concentrate.GTFS.Routes do
   Server which maintains a list of route_id -> route_type mappings.
   """
   use GenStage
+  alias Concentrate.GTFS.Helpers
   require Logger
   import :binary, only: [copy: 1]
   @table __MODULE__
@@ -26,7 +27,7 @@ defmodule Concentrate.GTFS.Routes do
     inserts =
       for event <- events,
           {"routes.txt", route_body} <- event,
-          lines = String.split(route_body, "\n"),
+          lines = Helpers.io_stream(route_body),
           {:ok, row} <- CSV.decode(lines, headers: true) do
         {copy(row["route_id"]), String.to_integer(row["route_type"])}
       end
