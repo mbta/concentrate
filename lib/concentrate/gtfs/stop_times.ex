@@ -36,7 +36,8 @@ defmodule Concentrate.GTFS.StopTimes do
       when is_binary(trip_id) and is_integer(stop_sequence) do
     case lookup({trip_id, stop_sequence}) do
       {_, arrival, departure, time_zone, _, _} ->
-        {to_unix!(date, arrival, time_zone), to_unix!(date, departure, time_zone)}
+        noon = noon_unix!(date, time_zone)
+        {noon + arrival, noon + departure}
 
       nil ->
         :unknown
@@ -84,10 +85,12 @@ defmodule Concentrate.GTFS.StopTimes do
           list({integer(), String.t(), integer(), integer()})
   def stops_for_trip_with_arrival_departure(trip_id, date) do
     case select_stops_for_trip(trip_id) do
-      [[stops | _] | _] ->
-        Enum.map(stops, fn {stop_sequence, stop_id, arrival, departure, time_zone} ->
-          {stop_sequence, stop_id, to_unix!(date, arrival, time_zone),
-           to_unix!(date, departure, time_zone)}
+      [[[{_, _, _, _, time_zone} | _] = stops | _] | _] ->
+        # Time zones are assigned per trip, so one conversion covers every stop.
+        noon = noon_unix!(date, time_zone)
+
+        Enum.map(stops, fn {stop_sequence, stop_id, arrival, departure, _time_zone} ->
+          {stop_sequence, stop_id, noon + arrival, noon + departure}
         end)
 
       _ ->
@@ -134,9 +137,9 @@ defmodule Concentrate.GTFS.StopTimes do
 
   # Note: we assume, as GTFS does, that 12:00:00 always occurs exactly once per day regardless of
   # time change rules.
-  defp to_unix!({year, month, day}, offset, zone) do
+  defp noon_unix!({year, month, day}, zone) do
     {:ok, noon} = NaiveDateTime.new(year, month, day, 12, 0, 0)
-    (noon |> DateTime.from_naive!(zone) |> DateTime.to_unix()) + offset
+    noon |> DateTime.from_naive!(zone) |> DateTime.to_unix()
   end
 
   @impl GenStage
