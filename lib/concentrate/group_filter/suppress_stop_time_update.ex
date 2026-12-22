@@ -33,13 +33,11 @@ defmodule Concentrate.GroupFilter.SuppressStopTimeUpdate do
         TripDescriptor.direction_id(td)
       )
 
-    {:ok, now} = now_fn.()
-
     stus =
       stus
       |> perform_terminal_suppression(td, suppressed_terminals)
       |> perform_stop_suppression(td, suppressed_stops)
-      |> perform_terminal_suppression_by_time(td, now)
+      |> perform_terminal_suppression_by_time(td, now_fn)
 
     %{group | td: td, stus: stus}
   end
@@ -65,11 +63,11 @@ defmodule Concentrate.GroupFilter.SuppressStopTimeUpdate do
     end
   end
 
-  defp perform_terminal_suppression_by_time(stus, td, now) do
+  defp perform_terminal_suppression_by_time(stus, td, now_fn) do
     first_stu = List.first(stus)
 
     if TripDescriptor.update_type(td) in ["at_terminal", "reverse_trip"] && first_stu &&
-         terminal_suppressed_at_time?(StopTimeUpdate.stop_id(first_stu), now) do
+         terminal_suppressed_at_time?(StopTimeUpdate.stop_id(first_stu), now_fn) do
       Logger.info(
         "event=terminal_predictions_suppression_by_time route_id=#{TripDescriptor.route_id(td)} direction_id=#{TripDescriptor.direction_id(td)} have been suppressed based on time range"
       )
@@ -109,13 +107,14 @@ defmodule Concentrate.GroupFilter.SuppressStopTimeUpdate do
     end
   end
 
-  defp terminal_suppressed_at_time?(stop_id, now) do
-    day_of_week = now |> DateTime.to_date() |> Date.day_of_week()
-    time = DateTime.to_time(now)
-
+  defp terminal_suppressed_at_time?(stop_id, now_fn) do
     parent_station_id = Stops.parent_station_id(stop_id)
 
     if Map.has_key?(@terminal_suppression_by_time, parent_station_id) do
+      {:ok, now} = now_fn.()
+      day_of_week = now |> DateTime.to_date() |> Date.day_of_week()
+      time = DateTime.to_time(now)
+
       {start_time, end_time} = @terminal_suppression_by_time[parent_station_id][day_of_week]
 
       Time.after?(time, start_time) and Time.before?(time, end_time)
