@@ -26,7 +26,7 @@ Each type of struct is responsible for merging, through an implementation of
 the Mergeable protocol.
 
 Filters implement the Filter behavior. Each one can modify or remove the
-provided struc. Some filters depend on outside data such as alerts or GTFS:
+provided struct. Some filters depend on outside data such as alerts or GTFS:
 those filters maintain external state and refer to it during the filtering.
 
 After the first pass of filtering, the data are grouped by their trip
